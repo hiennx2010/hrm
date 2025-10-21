@@ -1,0 +1,783 @@
+import 'dart:convert';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:get/get.dart';
+import 'package:get/get_core/src/get_main.dart';
+
+import 'package:intl/intl.dart';
+import 'package:http/http.dart' as http;
+import 'package:hrm/API/provider/loainghi_provider.dart';
+import 'package:hrm/API/repository/loainghi_repository.dart';
+import 'package:hrm/API/repository/login_repository.dart';
+import 'package:hrm/common/app_colors.dart';
+import 'package:hrm/model/calamviec2_model.dart';
+import 'package:hrm/model/loainghi_model.dart';
+import 'package:hrm/pages/NghiPhep/lichlamviec_controller.dart';
+import 'package:hrm/pages/NghiPhep/nghiphep_controller.dart';
+import 'package:hrm/widgets/dialog_thanhcong.dart';
+import 'package:hrm/widgets/dialog_thatbai.dart';
+
+class ManyDayDialog2 extends StatefulWidget {
+  final TextEditingController tuNgayController;
+  final TextEditingController denNgayController;
+  final TextEditingController oldShiftController;
+  final CaLamViec3? selectedOldShift;
+  final List<CaLamViec3> oldShiftOptions;
+
+  ManyDayDialog2({
+    required this.tuNgayController,
+    required this.denNgayController,
+    required this.oldShiftController,
+    required this.selectedOldShift,
+    required this.oldShiftOptions,
+  });
+
+  @override
+  _ManyDayDialogState createState() => _ManyDayDialogState();
+}
+
+class _ManyDayDialogState extends State<ManyDayDialog2> {
+  List<LoaiNghi> _loaiNghiList = [];
+  List<String> _daysList = [];
+  LoaiNghi? _selectedLoaiNghi;
+  CaLamViec3? selectedOldShift;
+  TextEditingController _lyDoController = TextEditingController();
+
+  List<List<Map<String, dynamic>>> _dropdownData = [];
+  List<String> _selectedCaNghiValues = [];
+
+  List<double> _selectedValues = [];
+  String? selectedValue;
+  bool isSending = false;
+
+  void updateDaysList() {
+    DateTime startDate =
+        DateFormat('dd/MM/yyyy').parse(widget.tuNgayController.text);
+    DateTime endDate =
+        DateFormat('dd/MM/yyyy').parse(widget.denNgayController.text);
+    _daysList = List.generate(
+        endDate.difference(startDate).inDays + 1,
+        (index) => DateFormat('dd/MM/yyyy')
+            .format(startDate.add(Duration(days: index))));
+
+    _selectedValues = List.generate(_daysList.length, (index) => 1.0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    fetchLoaiNghiList();
+    if (widget.oldShiftOptions.isNotEmpty) {
+      selectedOldShift = widget.oldShiftOptions.first;
+      widget.oldShiftController.text = selectedOldShift?.ten ?? '';
+    }
+    _selectedValues = List.generate(_daysList.length, (index) => 1.0);
+  }
+
+  @override
+  void dispose() {
+    _lyDoController.dispose();
+    super.dispose();
+  }
+
+  Future<void> fetchLoaiNghiList() async {
+    final loaiNghiRepo = LoaiNghiRepository(provider: LoaiNghiProviderAPI());
+    List<LoaiNghi>? loaiNghiList =
+        await loaiNghiRepo.getLoaiNghi(table: "DM_CaLamViec", parrent: "0");
+    if (loaiNghiList != null) {
+      setState(() {
+        _loaiNghiList = loaiNghiList
+            .where((loai) => loai.ten != "Nghỉ nửa ngày không lương")
+            .toList();
+        _selectedLoaiNghi =
+            _loaiNghiList.isNotEmpty ? _loaiNghiList.first : null;
+      });
+    }
+  }
+
+  List<String> generateDates(String tuNgay, String denNgay) {
+    List<String> dates = [];
+    DateFormat dateFormat = DateFormat('yyyy/MM/dd');
+
+    DateTime startDate = dateFormat.parse(tuNgay);
+    DateTime endDate = dateFormat.parse(denNgay);
+
+    for (DateTime date = startDate;
+        date.isBefore(endDate.add(const Duration(days: 1)));
+        date = date.add(const Duration(days: 1))) {
+      dates.add(dateFormat.format(date));
+    }
+    return dates;
+  }
+
+  void handleApiCall(String tuNgay, String denNgay) async {
+    final authService = AuthService();
+    final ma = await authService.ma;
+
+    try {
+      DateTime tuNgayDate = DateFormat('dd/MM/yyyy').parse(tuNgay);
+      DateTime denNgayDate = DateFormat('dd/MM/yyyy').parse(denNgay);
+      String tuNgayApi = DateFormat('yyyy/MM/dd').format(tuNgayDate);
+      String denNgayApi = DateFormat('yyyy/MM/dd').format(denNgayDate);
+
+      print('Ngày Từ: $tuNgayApi, Ngày Đến: $denNgayApi');
+
+      List<String> ngayNghiChiTiet = generateDates(tuNgayApi, denNgayApi);
+
+      List<dynamic> result = await fetchCaNghi(ma!, ngayNghiChiTiet);
+
+      setState(() {
+        _dropdownData = result.map<List<Map<String, dynamic>>>((dayData) {
+          return dayData.map<Map<String, dynamic>>((item) {
+            return {
+              'ma': item['ma'],
+              'ten': item['ten'],
+              'heSo': item['heSo'],
+              'loai': item['loai'],
+            };
+          }).toList();
+        }).toList();
+
+        _selectedCaNghiValues = List<String>.generate(
+          _dropdownData.length,
+          (index) => _dropdownData[index].isNotEmpty
+              ? _dropdownData[index][0]['ma']
+              : "",
+        );
+
+        _selectedValues = List<double>.generate(
+          _dropdownData.length,
+          (index) => _dropdownData[index].isNotEmpty
+              ? (_dropdownData[index][0]['heSo']?.toDouble() ?? 1.0)
+              : 1.0,
+        );
+      });
+
+      print('_dropdownData: $_dropdownData');
+      print('_selectedCaNghiValues: $_selectedCaNghiValues');
+      print('_selectedValues (heSo): $_selectedValues');
+    } catch (e) {
+      print('Error: $e');
+    }
+  }
+
+  // void handleApiCall(String tuNgay, String denNgay) async {
+  //   final authService = AuthService();
+  //   final ma = await authService.ma;
+
+  //   try {
+  //     DateTime tuNgayDate = DateFormat('dd/MM/yyyy').parse(tuNgay);
+  //     DateTime denNgayDate = DateFormat('dd/MM/yyyy').parse(denNgay);
+
+  //     String tuNgayApi = DateFormat('yyyy/MM/dd').format(tuNgayDate);
+  //     String denNgayApi = DateFormat('yyyy/MM/dd').format(denNgayDate);
+
+  //     print('Ngày bắt đầu: $tuNgayApi, Ngày kết thúc: $denNgayApi');
+
+  //     List<String> ngayNghiChiTiet = generateDates(tuNgayApi, denNgayApi);
+
+  //     List<dynamic> allResults = [];
+  //     for (String ngay in ngayNghiChiTiet) {
+  //       try {
+  //         var result = await fetchCaNghi(ma!, [ngay]);
+  //         allResults.add(result);
+  //         print('Kết quả cho ngày $ngay: $result');
+  //       } catch (e) {
+  //         print('Lỗi khi gọi API cho ngày $ngay: $e');
+  //       }
+  //     }
+
+  //     print('Tất cả kết quả: $allResults');
+  //   } catch (e) {
+  //     print('Errorcc: $e');
+  //   }
+  // }
+
+  Future<void> sendRequest() async {
+    if (isSending) return;
+    BuildContext? dialogContext;
+
+    showDialog(
+      context: Get.context!,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        dialogContext = context;
+        return const Center(
+          child: CircularProgressIndicator(color: AppColors.blueVNPT),
+        );
+      },
+    );
+
+    setState(() {
+      isSending = true;
+    });
+
+    try {
+      List<double> soLuongChiTiet =
+          _selectedValues.map((value) => value.toDouble()).toList();
+
+      List<String> ngayNghiChiTiet = _daysList.map((ngay) {
+        return DateFormat('yyyy-MM-dd').format(
+          DateFormat('dd/MM/yyyy').parse(ngay),
+        );
+      }).toList();
+      List<String> caNghiChiTiet = _selectedCaNghiValues;
+
+      String loaiNghi = _selectedLoaiNghi?.ma ?? '';
+      String ma = await AuthService().ma ?? '';
+      String ngayDangKy = DateFormat('yyyy/MM/dd').format(DateTime.now());
+      String tuNgay = DateFormat('yyyy/MM/dd').format(
+        DateFormat('dd/MM/yyyy')
+            .parse(_daysList.isNotEmpty ? _daysList.first : ''),
+      );
+      String denNgay = DateFormat('yyyy/MM/dd').format(
+        DateFormat('dd/MM/yyyy')
+            .parse(_daysList.isNotEmpty ? _daysList.last : ''),
+      );
+
+      double soLuong = soLuongChiTiet.isNotEmpty
+          ? soLuongChiTiet.reduce((a, b) => a + b)
+          : 0.0;
+
+      String lyDo = _lyDoController.text;
+
+      if (ngayNghiChiTiet.isEmpty || caNghiChiTiet.isEmpty) {
+        Navigator.pop(dialogContext!);
+        Get.dialog(
+          thongBaoDialog2(text: 'Vui lòng chọn ít nhất một ngày và ca nghỉ.'),
+        );
+        return;
+      }
+
+      Map<String, List<String>> queryParameters = {
+        'LoaiNghi': [loaiNghi],
+        'Ma': [ma],
+        'NgayDangKy': [ngayDangKy],
+        'TuNgay': [tuNgay],
+        'DenNgay': [denNgay],
+        'SoLuong': [soLuong.toString()],
+        'LyDo': [lyDo],
+        'NgayNghiChiTiet': ngayNghiChiTiet,
+        'SoLuongChiTiet': soLuongChiTiet.map((e) => e.toString()).toList(),
+        'CaNghiChiTiet': caNghiChiTiet,
+      };
+
+      final queryString = queryParameters.entries
+          .expand((entry) => entry.value.map((value) =>
+              '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(value)}'))
+          .join('&');
+      final url = Uri.parse(
+          'https://apihrm.pmcweb.vn/api/NghiPhep/DangKyNghi?$queryString');
+
+      print("URL: ${url.toString()}");
+      final response = await http.post(
+        url,
+        headers: {
+          'Accept': '*/*',
+          'Content-Type': 'application/json',
+        },
+      );
+
+      print("Response body: ${response.body}");
+      print("Response status: ${response.statusCode}");
+
+      Navigator.pop(dialogContext!);
+
+      if (response.statusCode == 200) {
+        Navigator.of(context).pop();
+
+        Get.dialog(
+          thongBaoDialog(text: 'Đăng ký nghỉ thành công'),
+        );
+        Get.find<NghiPhepController>().fetchListContent();
+      } else {
+        String errorMessage = response.body.isNotEmpty
+            ? json.decode(response.body)['message']
+            : 'Đăng ký nghỉ phép thất bại.';
+        Get.dialog(thongBaoDialog2(text: errorMessage));
+      }
+    } catch (error) {
+      Navigator.pop(dialogContext!);
+
+      Get.dialog(
+        thongBaoDialog2(text: 'Mã lỗi: $error'),
+      );
+      print('Exception: $error');
+    } finally {
+      setState(() {
+        isSending = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12.r),
+      ),
+      child: SingleChildScrollView(
+        child: Container(
+          padding: const EdgeInsets.all(16.0),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12.r),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 12.h),
+              Container(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Từ ngày',
+                  style: TextStyle(
+                    fontFamily: 'Arimo',
+                    fontSize: 14.sp,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              SizedBox(height: 3.h),
+              GestureDetector(
+                onTap: () async {
+                  DateTime? pickedDate = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime(2101),
+                    locale: const Locale('vi', 'VN'),
+                    builder: (BuildContext context, Widget? child) {
+                      return Theme(
+                        data: ThemeData.light(),
+                        child: child!,
+                      );
+                    },
+                  );
+
+                  if (pickedDate != null) {
+                    String formattedDate =
+                        DateFormat('dd/MM/yyyy').format(pickedDate);
+
+                    setState(() {
+                      widget.tuNgayController.text = formattedDate;
+
+                      if (widget.denNgayController.text.isNotEmpty) {
+                        DateTime denNgay = DateFormat('dd/MM/yyyy')
+                            .parse(widget.denNgayController.text);
+                        if (pickedDate.isAfter(denNgay)) {
+                          widget.denNgayController.clear();
+                        }
+                      }
+
+                      _daysList.clear();
+                      _dropdownData.clear();
+                      _selectedCaNghiValues.clear();
+                    });
+
+                    if (widget.tuNgayController.text.isNotEmpty &&
+                        widget.denNgayController.text.isNotEmpty) {
+                      updateDaysList();
+                      handleApiCall(widget.tuNgayController.text,
+                          widget.denNgayController.text);
+                    }
+                  }
+                },
+                child: Container(
+                  padding:
+                      EdgeInsets.symmetric(horizontal: 12.0.w, vertical: 1.0.h),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey, width: 0.5),
+                    borderRadius: BorderRadius.circular(10.0.r),
+                    color: Colors.white,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: TextField(
+                          controller: widget.tuNgayController,
+                          style: const TextStyle(
+                            fontFamily: 'Arimo',
+                            color: Colors.black,
+                            fontWeight: FontWeight.normal,
+                          ),
+                          enabled: false,
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            hintStyle: TextStyle(
+                              color: Colors.grey[600],
+                              fontFamily: 'Arimo',
+                            ),
+                          ),
+                        ),
+                      ),
+                      const FaIcon(
+                        FontAwesomeIcons.calendar,
+                        color: AppColors.blueVNPT,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 12.h,
+              ),
+              Container(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Đến ngày',
+                  style: TextStyle(
+                    fontFamily: 'Arimo',
+                    fontSize: 14.sp,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              SizedBox(height: 3.h),
+              GestureDetector(
+                onTap: () async {
+                  DateTime? pickedDate = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime(2101),
+                    locale: const Locale('vi', 'VN'),
+                    builder: (BuildContext context, Widget? child) {
+                      return Theme(
+                        data: ThemeData.light(),
+                        child: child!,
+                      );
+                    },
+                  );
+                  if (pickedDate != null) {
+                    String formattedDate =
+                        DateFormat('dd/MM/yyyy').format(pickedDate);
+                    setState(() {
+                      widget.denNgayController.text = formattedDate;
+                      if (widget.tuNgayController.text.isNotEmpty) {
+                        DateTime tuNgay = DateFormat('dd/MM/yyyy')
+                            .parse(widget.tuNgayController.text);
+                        if (pickedDate.isBefore(tuNgay)) {
+                          widget.tuNgayController.clear();
+                        }
+                      }
+                    });
+                  }
+                  if (widget.tuNgayController.text.isNotEmpty &&
+                      widget.denNgayController.text.isNotEmpty) {
+                    updateDaysList();
+                    handleApiCall(widget.tuNgayController.text,
+                        widget.denNgayController.text);
+                  }
+                },
+                child: Container(
+                  padding:
+                      EdgeInsets.symmetric(horizontal: 12.0.w, vertical: 1.0.h),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey, width: 0.5),
+                    borderRadius: BorderRadius.circular(10.0),
+                    color: Colors.white,
+                  ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: TextField(
+                          controller: widget.denNgayController,
+                          style: const TextStyle(
+                            fontFamily: 'Arimo',
+                            color: Colors.black,
+                            fontWeight: FontWeight.normal,
+                          ),
+                          enabled: false,
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            hintStyle: TextStyle(
+                              color: Colors.grey[600],
+                              fontFamily: 'Arimo',
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8.0),
+                      const FaIcon(
+                        FontAwesomeIcons.calendar,
+                        color: AppColors.blueVNPT,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(height: 12.h),
+              if (_daysList.isNotEmpty && _selectedValues.isNotEmpty)
+                Column(
+                  children: _daysList.asMap().entries.map((entry) {
+                    int index = entry.key;
+                    String day = entry.value;
+                    String formattedDay;
+                    try {
+                      DateTime parsedDay = DateFormat("dd/MM/yyyy").parse(day);
+                      formattedDay = DateFormat("dd/MM").format(parsedDay);
+                    } catch (e) {
+                      formattedDay = day;
+                    }
+                    return Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            formattedDay,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              fontWeight: FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        Expanded(
+                          flex: 5,
+                          child: _dropdownData.length > index &&
+                                  _dropdownData[index].isNotEmpty
+                              ? DropdownButton<Map<String, dynamic>>(
+                                  isExpanded: true,
+                                  value: _dropdownData[index].firstWhere(
+                                    (item) =>
+                                        item['ma'] ==
+                                        _selectedCaNghiValues[index],
+                                    orElse: () => _dropdownData[index].first,
+                                  ),
+                                  items: _dropdownData[index].map<
+                                      DropdownMenuItem<
+                                          Map<String, dynamic>>>((item) {
+                                    return DropdownMenuItem<
+                                        Map<String, dynamic>>(
+                                      value: item,
+                                      child: Text(
+                                        item['ten'],
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    );
+                                  }).toList(),
+                                  onChanged: (value) {
+                                    setState(() {
+                                      if (_selectedCaNghiValues.length >
+                                          index) {
+                                        _selectedCaNghiValues[index] =
+                                            value!['ma'];
+                                        print('Selected value: ${value['ma']}');
+                                        print(
+                                            'Selected heSo: ${value['heSo']}');
+                                        _selectedValues[index] =
+                                            value['heSo']?.toDouble() ?? 1.0;
+                                      }
+                                    });
+                                  },
+                                )
+                              : Text(
+                                  'Ngày chưa phân ca',
+                                  style: TextStyle(
+                                    fontFamily: 'Arimo',
+                                    fontSize: 14.sp,
+                                    color: Colors.red,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                        ),
+                        const Spacer(),
+                        Expanded(
+                          flex: 1,
+                          child: GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _daysList.removeAt(index);
+                                if (_selectedCaNghiValues.length > index) {
+                                  _selectedCaNghiValues.removeAt(index);
+                                }
+                                if (_dropdownData.length > index) {
+                                  _dropdownData.removeAt(index);
+                                }
+                                if (_selectedValues.length > index) {
+                                  _selectedValues.removeAt(index);
+                                }
+                              });
+                            },
+                            child: const FaIcon(
+                              FontAwesomeIcons.deleteLeft,
+                              color: Colors.red,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              SizedBox(height: 12.h),
+              Text(
+                'Loại nghỉ',
+                style: TextStyle(
+                  fontFamily: 'Arimo',
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              SizedBox(height: 8.h),
+              Container(
+                padding:
+                    EdgeInsets.symmetric(horizontal: 12.0.w, vertical: 1.0.h),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.grey, width: 0.5),
+                  borderRadius: BorderRadius.circular(10.0),
+                  color: Colors.white,
+                ),
+                child: DropdownButtonFormField<LoaiNghi>(
+                  value: _selectedLoaiNghi,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                  ),
+                  items: _loaiNghiList.map((loai) {
+                    return DropdownMenuItem<LoaiNghi>(
+                      value: loai,
+                      child: Text(loai.ten ?? ''),
+                    );
+                  }).toList(),
+                  onChanged: (LoaiNghi? newValue) {
+                    setState(() {
+                      _selectedLoaiNghi = newValue;
+                    });
+                  },
+                ),
+              ),
+              SizedBox(height: 12.h),
+              Text(
+                'Lý do',
+                style: TextStyle(
+                  fontFamily: 'Arimo',
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              SizedBox(height: 8.h),
+              Container(
+                padding:
+                    EdgeInsets.symmetric(horizontal: 12.0.w, vertical: 1.0.h),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.grey, width: 0.5),
+                  borderRadius: BorderRadius.circular(10.0),
+                  color: Colors.white,
+                ),
+                child: TextField(
+                  controller: _lyDoController,
+                  style: TextStyle(
+                    fontFamily: 'Arimo',
+                    fontSize: 14.sp,
+                    fontWeight: FontWeight.normal,
+                  ),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'Nhập lý do...',
+                    hintStyle: TextStyle(
+                      color: Colors.grey,
+                      fontFamily: 'Arimo',
+                      fontWeight: FontWeight.normal,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: 18.h),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: Colors.black, width: 0.7),
+                        borderRadius: BorderRadius.circular(10.0.r),
+                      ),
+                      child: CupertinoButton(
+                        padding: EdgeInsets.symmetric(
+                            horizontal: 18.w, vertical: 9.h),
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10.0.r),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                        },
+                        child: const Text(
+                          'Quay lại',
+                          style: TextStyle(
+                            fontFamily: 'Arimo',
+                            color: Colors.black,
+                            fontWeight: FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Expanded(
+                    flex: 4,
+                    child: CupertinoButton(
+                      padding:
+                          EdgeInsets.symmetric(horizontal: 18.w, vertical: 9.h),
+                      color: AppColors.blueVNPT,
+                      borderRadius: BorderRadius.circular(10.0.r),
+                      onPressed: isSending
+                          ? null
+                          : () async {
+                              if (widget.tuNgayController.text.isEmpty ||
+                                  widget.denNgayController.text.isEmpty) {
+                                Get.dialog(
+                                  thongBaoDialog2(
+                                      text:
+                                          'Vui lòng chọn thời gian nghỉ không lương'),
+                                );
+                                return;
+                              }
+
+                              if (_daysList == null || _daysList.isEmpty) {
+                                Get.dialog(
+                                  thongBaoDialog2(
+                                      text:
+                                          'Danh sách ngày nghỉ không được để trống.'),
+                                );
+                                return;
+                              }
+
+                              if (_selectedCaNghiValues == null ||
+                                  _selectedCaNghiValues.isEmpty) {
+                                Get.dialog(
+                                  thongBaoDialog2(
+                                      text:
+                                          'Vui lòng chọn ít nhất một ca nghỉ.'),
+                                );
+                                return;
+                              }
+
+                              await sendRequest();
+                            },
+                      child: const Text(
+                        'Xác nhận',
+                        style: TextStyle(
+                          fontFamily: 'Arimo',
+                          fontWeight: FontWeight.normal,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
